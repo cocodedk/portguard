@@ -1,0 +1,141 @@
+#!/usr/bin/env python3
+"""portguard-tray: a tray icon that shows whether portguard is running, and what it alerted about.
+
+Runs as the signed-in user, without root. Cron starts portguard every minute and each start opens its
+lock file, so the lock's age says when cron last started portguard. It is touched
+before portguard takes the lock, so it shows a start, not a finished check. Its alerts since boot are the journal lines
+tagged portguard at priority alert. Needs python3-gi with AyatanaAppIndicator3, and read access to the
+system journal (group adm or systemd-journal).
+"""
+
+import os
+import subprocess
+import sys
+import time
+from collections.abc import Callable
+
+APP_ID = "portguard-tray"
+LOCK = "/run/portguard.lock"  # portguard's own lock; in /run, so gone after a reboot until the first run
+# cron starts portguard every minute, so two missed starts mean it stopped
+STALE_AFTER_S = 120
+POLL_S = 10
+ALERTS_CMD = [
+    "journalctl",
+    "-t",
+    "portguard",
+    "-b",
+    "-p",
+    "alert",
+    "-o",
+    "cat",
+    "--no-pager",
+]
+CLOCK = "%H:%M:%S"
+ICON_OK = "channel-secure-symbolic"  # padlocks, not shields: agent-watch uses those
+ICON_ALERTED = "channel-insecure-symbolic"
+ICON_STOPPED = "action-unavailable-symbolic"
+TEXT_STARTED = "Last run started: {}"
+TEXT_STOPPED = "Not running. Last run started: {}"
+TEXT_NEVER = "portguard has not run since the computer started"
+TEXT_UNREADABLE = "Cannot read portguard's alerts from the system log"
+TEXT_HIDE = "Hide these alerts"
+TEXT_QUIT = "Quit"
+
+
+def status(
+    last_run: float | None, now: float, alerts: list[str] | None
+) -> tuple[str, list[str]]:
+    """The icon and menu lines, given when portguard last ran (None: not since boot), the time now and
+    the alert lines not yet dismissed (None: the journal could not be read)."""
+    alert_lines = [TEXT_UNREADABLE] if alerts is None else alerts
+    if last_run is None:
+        return ICON_STOPPED, [TEXT_NEVER, *alert_lines]
+    clock = time.strftime(CLOCK, time.localtime(last_run))
+    if now - last_run > STALE_AFTER_S:
+        return ICON_STOPPED, [TEXT_STOPPED.format(clock), *alert_lines]
+    return (ICON_ALERTED if alert_lines else ICON_OK), [
+        TEXT_STARTED.format(clock),
+        *alert_lines,
+    ]
+
+
+def last_run() -> float | None:
+    """When cron last started portguard, or None when it has not since boot."""
+    try:
+        return os.stat(LOCK).st_mtime
+    except FileNotFoundError:
+        return None
+
+
+def read_alerts() -> list[str] | None:
+    """portguard's alert lines since boot, or None when the journal cannot be read. Without read
+    access journalctl is expected to exit 0 with a hint on stderr, so any stderr counts as unreadable."""
+    run = subprocess.run(ALERTS_CMD, capture_output=True, text=True, check=False)
+    if run.returncode != 0 or run.stderr:
+        print(
+            f"{APP_ID}: {' '.join(ALERTS_CMD)} failed: {run.stderr.strip()}",
+            file=sys.stderr,
+        )
+        return None
+    return run.stdout.splitlines()
+
+
+def main() -> None:
+    import gi  # type: ignore[import-not-found]  # here, not at the top, so tests load without GTK
+
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("AyatanaAppIndicator3", "0.1")
+    from gi.repository import (  # type: ignore[import-not-found]
+        AyatanaAppIndicator3,
+        GLib,
+        Gtk,
+    )
+
+    indicator = AyatanaAppIndicator3.Indicator.new(
+        APP_ID, ICON_OK, AyatanaAppIndicator3.IndicatorCategory.SYSTEM_SERVICES
+    )
+    indicator.set_status(AyatanaAppIndicator3.IndicatorStatus.ACTIVE)
+    indicator.set_title(APP_ID)
+    alerts: list[str] | None = []
+    dismissed = 0  # alert lines before this index were dismissed
+    shown: tuple[str, list[str]] | None = None
+
+    def dismiss(_item: object) -> None:
+        nonlocal dismissed
+        dismissed = len(alerts or [])
+        refresh()
+
+    def item(label: str, on_click: Callable[[object], None] | None = None) -> object:
+        entry = Gtk.MenuItem(label=label)
+        if on_click is None:
+            entry.set_sensitive(False)
+        else:
+            entry.connect("activate", on_click)
+        return entry
+
+    def refresh() -> bool:
+        nonlocal alerts, shown
+        alerts = read_alerts()
+        new = None if alerts is None else alerts[dismissed:]
+        icon, lines = status(last_run(), time.time(), new)
+        if (icon, lines) != shown:
+            shown = (icon, lines)
+            menu = Gtk.Menu()
+            for line in lines:
+                menu.append(item(line))
+            menu.append(Gtk.SeparatorMenuItem())
+            if new:
+                menu.append(item(TEXT_HIDE, dismiss))
+            menu.append(item(TEXT_QUIT, lambda _item: Gtk.main_quit()))
+            menu.show_all()
+            indicator.set_icon_full(icon, lines[0])
+            indicator.set_menu(menu)
+        return True  # keep polling
+
+    refresh()
+    GLib.timeout_add_seconds(POLL_S, refresh)
+    Gtk.main()
+
+
+if __name__ == "__main__":
+    main()

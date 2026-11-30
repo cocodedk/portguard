@@ -32,6 +32,22 @@ Set `ALLOWED_PORTS` before installing the cron file: the default list is empty, 
 
 Releases carry `portguard`, `portguard.cron` and `SHA256SUMS`, with a provenance attestation (`gh attestation verify portguard --repo cocodedk/portguard`).
 
+## Tray icon
+
+`portguard-tray` adds a padlock icon to the top bar. Its menu shows when cron last started portguard and lists portguard's alerts since the computer started. The icon changes when portguard has alerted, or when cron has not started it for two minutes (it normally starts every minute). A start is not a finished check: a run that hangs would still look fine. Choose **Hide these alerts** to clear the list until the next alert; the hidden alerts come back if `portguard-tray` restarts.
+
+It needs `python3-gi` and `gir1.2-ayatanaappindicator3-0.1`, and your user must be allowed to read the system log (a member of the `adm` or `systemd-journal` group). On GNOME the icon shows only with the AppIndicator extension, which Ubuntu turns on by default.
+
+1. Install the program:
+   ```sh
+   sudo install -m 0755 -o root -g root portguard-tray /usr/local/bin/portguard-tray
+   ```
+2. Start it at every login:
+   ```sh
+   install -D -m 0644 portguard-tray.desktop ~/.config/autostart/portguard-tray.desktop
+   ```
+3. Log out and back in. The padlock appears in the top bar.
+
 ## Try it
 
 1. Open a port through ufw and put a listener on it, for example:
@@ -80,7 +96,7 @@ Listed ports are not probed, so portguard does not block them. A port it already
 tests/run.sh
 ```
 
-Plain bash tests of the pure parts: parsing `ss -ltnH` output, `targets`, and the `ALLOWED_PORTS` check. The probe itself needs root and network namespaces and is checked by hand (see "Try it").
+Plain bash tests of the pure parts: parsing `ss -ltnH` output, `targets`, and the `ALLOWED_PORTS` check, then Python unit tests of the tray's logic and readers (`tests/test_tray.py`); its GTK part is checked by hand. The probe itself needs root and network namespaces and is checked by hand (see "Try it").
 
 ## Author
 

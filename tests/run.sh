@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Plain bash tests for portguard's pure parts. Run: tests/run.sh
+# Plain bash tests for portguard's pure parts, then portguard-tray's Python tests. Run: tests/run.sh
 # shellcheck disable=SC2034  # ALLOWED_PORTS is read by allowed() from portguard
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
@@ -7,7 +7,8 @@ cd "$(dirname "$0")/.." || exit 1
 source ./portguard || true   # the script does not run main when sourced
 set +e
 
-EXPECTED_TESTS=18
+EXPECTED_TESTS=19
+EXPECTED_TRAY_TESTS=11
 fails=0 count=0
 LOG=$(mktemp); trap 'rm -f "$LOG"' EXIT
 logger() { echo "$*" >> "$LOG"; }   # stands in for syslog (listeners runs in a subshell, so a file)
@@ -59,6 +60,10 @@ check "allowed: unlisted port"           no  "$(a 80)"
 check "allowed: no substring match"      no  "$(a 777)"
 ALLOWED_PORTS=""
 check "allowed: empty list allows none"  no  "$(a 7777)"
+
+tray=$(python3 -B -m unittest tests/test_tray.py 2>&1); echo "$tray"
+check "tray: $EXPECTED_TRAY_TESTS unittest tests passed" yes \
+  "$(grep -qx "Ran $EXPECTED_TRAY_TESTS tests in .*" <<< "$tray" && grep -qx OK <<< "$tray" && echo yes || echo no)"
 
 [ "$count" -eq "$EXPECTED_TESTS" ] || { echo "FAIL test count: expected $EXPECTED_TESTS, ran $count"; fails=$((fails + 1)); }
 echo "$count tests, $fails failed"

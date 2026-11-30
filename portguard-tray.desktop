@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=portguard tray
+Comment=Shows whether portguard is running, and its alerts
+Exec=/usr/local/bin/portguard-tray
+Icon=channel-secure-symbolic
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
